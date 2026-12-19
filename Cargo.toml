@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/recall"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+description = "Minimal music player"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/StarryReverie/recall"
+authors = []
+keywords = []
+categories = []
+
+[workspace.metadata.crane]
+name = "recall"
+
+[workspace.dependencies]
+# Monorepo
+recall-lib = { path = "crates/recall-lib" }
+recall-workspace-hack = { path = "crates/recall-workspace-hack" }
+# External
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[profile.release.build-override]
+opt-level = 2
+debug = false
+incremental = false
+
+[profile.dev]
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.dev.build-override]
+opt-level = 2
+debug = false
+incremental = false
