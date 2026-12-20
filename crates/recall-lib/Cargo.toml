@@ -12,6 +12,10 @@ categories = { workspace = true }
 # Monorepo
 recall-workspace-hack = { workspace = true }
 # External
+anyhow = { workspace = true }
+flume = { workspace = true }
+libmpv2 = { workspace = true }
+snafu = { workspace = true }
 
 [[test]]
 name = "integration"

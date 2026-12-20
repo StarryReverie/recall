@@ -15,6 +15,9 @@
 
           pkgsDev.nixfmt
           pkgsDev.treefmt
+
+          pkgsDev.mpv-unwrapped.dev
+          pkgsDev.pkg-config
         ];
       };
     };

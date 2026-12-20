@@ -9,5 +9,8 @@ keywords = { workspace = true }
 categories = { workspace = true }
 
 [dependencies]
+# Monorepo
 recall-lib = { workspace = true }
 recall-workspace-hack = { workspace = true }
+# External
+flume = { workspace = true }
