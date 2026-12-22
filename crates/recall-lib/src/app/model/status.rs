@@ -5,14 +5,10 @@ pub enum PlayStatus {
     Stopped,
 }
 
-impl PlayStatus {
-    pub fn toggle(self) -> Self {
-        match self {
-            Self::Playing => Self::Paused,
-            Self::Paused => Self::Playing,
-            Self::Stopped => Self::Playing,
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MuteStatus {
+    Unmuted,
+    Muted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

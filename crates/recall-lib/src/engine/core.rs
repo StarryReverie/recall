@@ -8,7 +8,7 @@ use libmpv2::{
 };
 use snafu::{ResultExt, Snafu};
 
-use crate::app::model::status::PlayStatus;
+use crate::app::model::status::{MuteStatus, PlayStatus};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EngineCommand {
@@ -33,7 +33,7 @@ pub enum EngineEvent {
     PlayStatusChanged { status: PlayStatus },
     TimePositionChanged { percentage: f64 },
     VolumeChanged { percentage: f64 },
-    MuteStatusChanged { is_muted: bool },
+    MuteStatusChanged { status: MuteStatus },
 }
 
 pub struct EngineCore {
@@ -158,7 +158,13 @@ impl EngineCore {
                     Some(Ok(EngineEvent::VolumeChanged { percentage }))
                 }
                 ("mute", MpvPropertyData::Flag(is_muted)) => {
-                    Some(Ok(EngineEvent::MuteStatusChanged { is_muted }))
+                    Some(Ok(EngineEvent::MuteStatusChanged {
+                        status: if is_muted {
+                            MuteStatus::Muted
+                        } else {
+                            MuteStatus::Unmuted
+                        },
+                    }))
                 }
                 _ => None,
             },
