@@ -14,3 +14,4 @@ recall-lib = { workspace = true }
 recall-workspace-hack = { workspace = true }
 # External
 flume = { workspace = true }
+iced = { workspace = true }
