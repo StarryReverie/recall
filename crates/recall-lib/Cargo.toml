@@ -18,5 +18,8 @@ iced = { workspace = true }
 libmpv2 = { workspace = true }
 snafu = { workspace = true }
 
+[build-dependencies]
+iced_lucide = { workspace = true }
+
 [[test]]
 name = "integration"

@@ -24,6 +24,7 @@ recall-workspace-hack = { path = "crates/recall-workspace-hack" }
 anyhow = "1.0.105"
 flume = "0.12.0"
 iced = "0.14.0"
+iced_lucide = "0.1.0"
 libmpv2 = { version = "7.0.1", default-features = false }
 snafu = "0.9.2"
 
