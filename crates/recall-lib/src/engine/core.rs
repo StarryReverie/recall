@@ -2,23 +2,39 @@ use std::thread::Scope;
 
 use flume::{Receiver, Selector, Sender};
 use libmpv2::{
-    Error as MpvError, Mpv, MpvError as MpvErrorCode, events::Event as MpvEvent, mpv_error,
+    Error as MpvError, Format as MpvFormat, Mpv, MpvError as MpvErrorCode,
+    events::{Event as MpvEvent, PropertyData as MpvPropertyData},
+    mpv_error,
 };
 use snafu::{ResultExt, Snafu};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+use crate::app::model::status::PlayStatus;
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum EngineCommand {
-    LoadFile(String),
+    LoadFile { path: String },
+    TogglePlayStatus,
+    SetTimePosition { percentage: f64 },
+    ShiftTimePosition { seconds: f64 },
+    SetVolume { percentage: f64 },
+    ShiftVolume { percentage: f64 },
+    ToggleMute,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum EngineInternalCommand {
     Main(EngineCommand),
     Wakeup,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EngineEvent {}
+#[derive(Debug, Clone, PartialEq)]
+pub enum EngineEvent {
+    FileStarted,
+    PlayStatusChanged { status: PlayStatus },
+    TimePositionChanged { percentage: f64 },
+    VolumeChanged { percentage: f64 },
+    MuteStatusChanged { is_muted: bool },
+}
 
 pub struct EngineCore {
     core: Mpv,
@@ -26,6 +42,11 @@ pub struct EngineCore {
 }
 
 impl EngineCore {
+    const PROP_ID_PAUSE: u64 = 1;
+    const PROP_ID_PERCENT_POS: u64 = 2;
+    const PROP_ID_VOLUME: u64 = 3;
+    const PROP_ID_MUTE: u64 = 4;
+
     pub fn spawn<'scope, 'env>(
         scope: &'scope Scope<'scope, 'env>,
         commands_rx: Receiver<EngineCommand>,
@@ -65,10 +86,20 @@ impl EngineCore {
             init.set_property("vo", "null")?;
             Ok(())
         })
-        .context(NewEngineCoreSnafu)?;
+        .context(CreateSnafu)?;
 
-        core.disable_deprecated_events()
-            .context(NewEngineCoreSnafu)?;
+        core.disable_deprecated_events().context(CreateSnafu)?;
+
+        core.observe_property("pause", MpvFormat::Flag, Self::PROP_ID_PAUSE)
+            .context(ObservePropertySnafu { property: "pause" })?;
+        core.observe_property("percent-pos", MpvFormat::Double, Self::PROP_ID_PERCENT_POS)
+            .context(ObservePropertySnafu {
+                property: "percent-pos",
+            })?;
+        core.observe_property("volume", MpvFormat::Double, Self::PROP_ID_VOLUME)
+            .context(ObservePropertySnafu { property: "volume" })?;
+        core.observe_property("mute", MpvFormat::Flag, Self::PROP_ID_MUTE)
+            .context(ObservePropertySnafu { property: "mute" })?;
 
         core.set_wakeup_callback(move || wakeup_tx.try_send(()).unwrap_or_default());
 
@@ -76,14 +107,26 @@ impl EngineCore {
     }
 
     fn dispatch(&self, command: EngineCommand) {
-        let res = match command {
-            EngineCommand::LoadFile(path) => self
+        let res = match &command {
+            EngineCommand::LoadFile { path } => self.core.command("loadfile", &[path]),
+            EngineCommand::TogglePlayStatus => self.core.command("cycle", &["pause"]),
+            EngineCommand::SetTimePosition { percentage } => self
                 .core
-                .command("loadfile", &[&path])
-                .context(InvalidCommandSnafu),
+                .command("seek", &[&percentage.to_string(), "absolute-percent"]),
+            EngineCommand::ShiftTimePosition { seconds } => self
+                .core
+                .command("seek", &[&seconds.to_string(), "relative"]),
+            EngineCommand::SetVolume { percentage } => {
+                self.core.set_property("volume", *percentage)
+            }
+            EngineCommand::ShiftVolume { percentage } => self
+                .core
+                .command("add", &["volume", &percentage.to_string()]),
+            EngineCommand::ToggleMute => self.core.command("cycle", &["mute"]),
         };
         if let Err(err) = res {
-            let _ = self.events_tx.try_send(Err(err));
+            let event = Err(err).context(InvalidCommandSnafu { command });
+            let _ = self.events_tx.try_send(event);
         }
     }
 
@@ -92,6 +135,33 @@ impl EngineCore {
         mpv_event: Result<MpvEvent<'_>, MpvError>,
     ) -> Option<Result<EngineEvent, RunEngineCoreError>> {
         match mpv_event {
+            Ok(MpvEvent::StartFile) => Some(Ok(EngineEvent::PlayStatusChanged {
+                status: PlayStatus::Playing,
+            })),
+            Ok(MpvEvent::EndFile(_)) => Some(Ok(EngineEvent::PlayStatusChanged {
+                status: PlayStatus::Stopped,
+            })),
+            Ok(MpvEvent::PropertyChange { name, change, .. }) => match (name, change) {
+                ("pause", MpvPropertyData::Flag(is_paused)) => {
+                    Some(Ok(EngineEvent::PlayStatusChanged {
+                        status: if is_paused {
+                            PlayStatus::Paused
+                        } else {
+                            PlayStatus::Playing
+                        },
+                    }))
+                }
+                ("percent-pos", MpvPropertyData::Double(percentage)) => {
+                    Some(Ok(EngineEvent::TimePositionChanged { percentage }))
+                }
+                ("volume", MpvPropertyData::Double(percentage)) => {
+                    Some(Ok(EngineEvent::VolumeChanged { percentage }))
+                }
+                ("mute", MpvPropertyData::Flag(is_muted)) => {
+                    Some(Ok(EngineEvent::MuteStatusChanged { is_muted }))
+                }
+                _ => None,
+            },
             Ok(_) => None,
             Err(MpvError::Raw(
                 code @ (mpv_error::LoadingFailed
@@ -104,15 +174,23 @@ impl EngineCore {
 }
 
 #[derive(Snafu, Debug, Clone, PartialEq, Eq)]
-#[snafu(display("failed to initialize player engine"))]
-pub struct NewEngineCoreError {
-    source: MpvError,
+pub enum NewEngineCoreError {
+    #[snafu(display("failed to create player engine"))]
+    Create { source: MpvError },
+    #[snafu(display("failed to enable observation for property {property}"))]
+    ObserveProperty {
+        property: &'static str,
+        source: MpvError,
+    },
 }
 
-#[derive(Snafu, Debug, Clone, PartialEq, Eq)]
+#[derive(Snafu, Debug, Clone, PartialEq)]
 pub enum RunEngineCoreError {
-    #[snafu(display("sent an invalid command to player engine"))]
-    InvalidCommand { source: MpvError },
+    #[snafu(display("sent an invalid command to player engine (command {command:?})"))]
+    InvalidCommand {
+        command: EngineCommand,
+        source: MpvError,
+    },
     #[snafu(display("failed to load file (mpv error {code})"))]
     LoadFile { code: MpvErrorCode },
     #[snafu(display("unknown player engine error occurred"))]
